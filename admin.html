@@ -353,6 +353,54 @@ async function deleteSlot121(id){
 }
 
 function toggleBulk(){document.getElementById('bulk-toggle').classList.toggle('open');document.getElementById('bulk-panel').classList.toggle('open');}
+function toggleGroupBulk(gid){document.getElementById('gb-toggle-'+gid).classList.toggle('open');document.getElementById('gb-panel-'+gid).classList.toggle('open');}
+
+const DOW_MAP={'monday':1,'tuesday':2,'wednesday':3,'thursday':4,'friday':5,'saturday':6,'sunday':0,'mon':1,'tue':2,'wed':3,'thu':4,'fri':5,'sat':6,'sun':0};
+async function addGroupBulk(gid){
+  const raw=document.getElementById('gb-input-'+gid).value.trim();
+  const errEl=document.getElementById('gb-err-'+gid),stat=document.getElementById('gb-status-'+gid);
+  errEl.style.display='none';stat.textContent='';
+  if(!raw){showErr(errEl,'Paste some slots in first.');return;}
+  const lines=raw.split('\n').map(l=>l.trim()).filter(Boolean),parsed=[],bad=[];
+  lines.forEach((line,i)=>{
+    const p=line.split(',').map(x=>x.trim());
+    if(p.length<3){bad.push(i+1);return;}
+    let label,type,dow,date,start,end;
+    // detect type by second or first field
+    const try1=p[0].toLowerCase(),try2=p.length>=4?p[1].toLowerCase():'';
+    if(/^\d{4}-\d{2}-\d{2}$/.test(p[0])){
+      // no label, specific: 2026-04-15, 09:00, 10:00
+      [date,start,end]=p;label='Slot';type='specific';
+    } else if(DOW_MAP[try1]!==undefined){
+      // no label, recurring: Monday, 09:00, 10:00
+      dow=DOW_MAP[try1];[,start,end]=p;label='Slot';type='recurring';
+    } else if(p.length>=4&&/^\d{4}-\d{2}-\d{2}$/.test(p[1])){
+      // label, specific: Label, 2026-04-15, 09:00, 10:00
+      [label,date,start,end]=p;type='specific';
+    } else if(p.length>=4&&DOW_MAP[try2]!==undefined){
+      // label, recurring: Label, Monday, 09:00, 10:00
+      label=p[0];dow=DOW_MAP[try2];start=p[2];end=p[3];type='recurring';
+    } else {bad.push(i+1);return;}
+    if(!start||!end||!/^\d{2}:\d{2}$/.test(start)||!/^\d{2}:\d{2}$/.test(end)||start>=end){bad.push(i+1);return;}
+    if(type==='specific'&&!/^\d{4}-\d{2}-\d{2}$/.test(date)){bad.push(i+1);return;}
+    parsed.push(type==='recurring'
+      ?{id:genId(),type:'recurring',label:label||'Slot',dow,start,end}
+      :{id:genId(),type:'specific',label:label||'Slot',date,start,end});
+  });
+  if(bad.length){showErr(errEl,`Line${bad.length>1?'s':''} ${bad.join(', ')} couldn't be parsed. Check the format.`);return;}
+  const btn=document.getElementById('gb-btn-'+gid);btn.disabled=true;btn.innerHTML='<span class="spinner"></span> Saving…';
+  try{
+    const fresh=await getData();const g=fresh.groups.find(x=>x.id===gid);
+    g.slots.push(...parsed);await putData(fresh);groups=fresh.groups;
+    const count=parsed.length;renderGroups();
+    setTimeout(()=>{
+      document.getElementById('gc-'+gid)?.classList.add('open');
+      const inp=document.getElementById('gb-input-'+gid);if(inp)inp.value='';
+      const st=document.getElementById('gb-status-'+gid);if(st)st.textContent=`✓ Added ${count} slot${count>1?'s':''}`;
+    },50);
+  }catch(e){showErr(errEl,'Could not save.');}
+  btn.disabled=false;btn.innerHTML='+ Add all';
+}
 
 async function addBulk(){
   const raw=document.getElementById('bulk-input').value.trim(),errEl=document.getElementById('bulk-err'),stat=document.getElementById('bulk-status');
@@ -465,6 +513,16 @@ function renderGroupCard(g){
         </div>
         <div id="gs-err-${g.id}" class="err"></div>
         <button class="btn btn-dark btn-sm" onclick="addGroupSlot('${g.id}')">+ Add slot</button>
+        <button class="bulk-toggle" id="gb-toggle-${g.id}" onclick="toggleGroupBulk('${g.id}')"><i class="chevron">▶</i> Bulk add</button>
+        <div class="bulk-panel" id="gb-panel-${g.id}">
+          <p class="bulk-hint">One slot per line. Recurring: <code>Label, Monday, 09:00, 10:00</code> or <code>Monday, 09:00, 10:00</code><br>Specific date: <code>Label, 2026-04-15, 09:00, 10:00</code> or <code>2026-04-15, 09:00, 10:00</code></p>
+          <textarea id="gb-input-${g.id}" placeholder="Tutorial, Monday, 09:00, 10:00&#10;Wednesday, 14:00, 15:00&#10;Project meeting, 2026-05-01, 10:00, 11:00"></textarea>
+          <div id="gb-err-${g.id}" class="err"></div>
+          <div class="bulk-actions">
+            <button class="btn btn-dark btn-sm" onclick="addGroupBulk('${g.id}')" id="gb-btn-${g.id}">+ Add all</button>
+            <span id="gb-status-${g.id}" style="font-size:13px;color:var(--muted)"></span>
+          </div>
+        </div>
       </div>
       <div class="group-section">
         <div class="group-section-title">Slots (${g.slots.length})</div>
